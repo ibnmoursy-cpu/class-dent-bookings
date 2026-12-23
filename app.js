@@ -108,6 +108,33 @@
     if (p.length !== 3) return iso;
     return p[2] + '/' + p[1] + '/' + p[0];
   }
+  function dmyFromISO(iso) {
+    if (!iso) return '';
+    var p = String(iso).split('-');
+    if (p.length !== 3) return '';
+    return p[2] + '/' + p[1] + '/' + p[0];
+  }
+  function isoFromDMY(str) {
+    if (!str) return null;
+    var m = String(str).replace(/[^0-9]/g, '');
+    if (m.length !== 8) return null;
+    var d = Number(m.slice(0, 2)), mo = Number(m.slice(2, 4)), y = Number(m.slice(4, 8));
+    if (y < 2000 || y > 2100 || mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+    var dt = new Date(y, mo - 1, d);
+    if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return null;
+    return y + '-' + pad2(mo) + '-' + pad2(d);
+  }
+  function maskDateInput(el) {
+    if (!el || el._masked) return;
+    el._masked = true;
+    el.addEventListener('input', function () {
+      var d = el.value.replace(/[^0-9]/g, '').slice(0, 8);
+      var out = d.slice(0, 2);
+      if (d.length > 2) out += '/' + d.slice(2, 4);
+      if (d.length > 4) out += '/' + d.slice(4, 8);
+      el.value = out;
+    });
+  }
   function weekdayOf(iso) {
     var p = String(iso).split('-');
     if (p.length !== 3) return '';
@@ -430,7 +457,7 @@
       '<span class="muted">' + weekdayOf(d) + '</span></div>' +
       '<div style="display:flex;gap:8px;align-items:center">' +
       '<button class="btn small secondary" data-act="edate" data-dir="-1">◀ اليوم السابق</button>' +
-      '<input type="date" id="entriesDate" value="' + esc(d) + '" style="flex:1;background:#0e0e10;border:1px solid var(--line);border-radius:10px;color:var(--text);padding:9px 10px">' +
+      '<input id="entriesDate" inputmode="numeric" placeholder="DD/MM/YYYY" value="' + esc(dmyFromISO(d)) + '" style="flex:1;background:#0e0e10;border:1px solid var(--line);border-radius:10px;color:var(--text);padding:9px 10px;text-align:center">' +
       '<button class="btn small secondary" data-act="edate" data-dir="1">التالي ▶</button>' +
       '</div>' +
       '<div class="stats" style="margin-top:12px">' +
@@ -531,7 +558,15 @@
     }
     var edate = document.getElementById('entriesDate');
     if (edate) {
-      edate.addEventListener('change', function () { ui.entriesDate = edate.value || todayISO(); renderApp(); });
+      maskDateInput(edate);
+      edate.addEventListener('change', function () {
+        var iso = isoFromDMY(edate.value);
+        if (!iso) { toast('التاريخ لازم يكون يوم/شهر/سنة', true); return; }
+        ui.entriesDate = iso; renderApp();
+      });
+      edate.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter') { ev.preventDefault(); edate.blur(); }
+      });
     }
     var imp = document.getElementById('importFile');
     if (imp) {
@@ -628,7 +663,12 @@
         : '<input id="fDoctor" value="' + esc(b.doctor) + '" placeholder="اسم الدكتور...">') +
       '</div>' +
       '<div class="row2">' +
-      '<div class="field"><label>التاريخ *</label><input type="date" id="fDate" value="' + esc(b.date) + '"></div>' +
+      '<div class="field"><label>التاريخ * (يوم/شهر/سنة)</label><input id="fDate" inputmode="numeric" placeholder="DD/MM/YYYY" value="' + esc(dmyFromISO(b.date)) + '">' +
+      '<div style="display:flex;gap:6px;margin-top:8px">' +
+      '<button type="button" class="btn small secondary" data-quick-date="0">النهاردة</button>' +
+      '<button type="button" class="btn small secondary" data-quick-date="1">بكرة</button>' +
+      '<button type="button" class="btn small secondary" data-quick-date="2">بعد بكرة</button>' +
+      '</div></div>' +
       '<div class="field"><label>الساعة</label><input type="time" id="fTime" value="' + esc(b.time) + '"></div>' +
       '</div>' +
       '<div class="field"><label>ملاحظات</label><textarea id="fNotes" placeholder="أي تفاصيل مهمة...">' + esc(b.notes) + '</textarea></div>' +
@@ -638,12 +678,19 @@
       '<button class="btn" id="saveBooking">' + (editing ? 'حفظ التعديل' : 'حفظ الحجز') + '</button>';
 
     openModal(editing ? 'تعديل حجز' : 'حجز جديد', 'الاسم والتاريخ مطلوبين', body, function (root) {
+      var dEl = root.querySelector('#fDate');
+      maskDateInput(dEl);
+      Array.prototype.forEach.call(root.querySelectorAll('[data-quick-date]'), function (qb) {
+        qb.addEventListener('click', function () {
+          dEl.value = dmyFromISO(addDaysISO(todayISO(), Number(qb.getAttribute('data-quick-date'))));
+        });
+      });
       root.querySelector('[data-modal="cancel"]').addEventListener('click', closeModal);
       root.querySelector('#saveBooking').addEventListener('click', function () {
         var name = root.querySelector('#fName').value.trim();
-        var date = root.querySelector('#fDate').value;
+        var date = isoFromDMY(root.querySelector('#fDate').value);
         if (!name) { toast('اكتب اسم المريض', true); return; }
-        if (!date) { toast('اختار التاريخ', true); return; }
+        if (!date) { toast('التاريخ لازم يكون يوم/شهر/سنة — مثال 24/12/2026', true); return; }
         var rec = {
           id: b.id || uid('bk'),
           patientName: name,
@@ -716,13 +763,14 @@
       '<input id="eLabel" placeholder="' + (isIncome ? 'مثال: كشف، حشو، تقويم...' : 'مثال: مستلزمات، معمل، رواتب...') + '"></div>' +
       (isIncome ? '<div class="field"><label>طريقة الدفع</label><select id="eMethod">' + methods + '</select></div>' : '') +
       '<div class="field"><label>اسم المريض (اختياري)</label><input id="ePatient" placeholder="اسم المريض..."></div>' +
-      '<div class="field"><label>التاريخ</label><input type="date" id="eDate" value="' + esc(ui.entriesDate || todayISO()) + '"></div>' +
+      '<div class="field"><label>التاريخ (يوم/شهر/سنة)</label><input id="eDate" inputmode="numeric" placeholder="DD/MM/YYYY" value="' + esc(dmyFromISO(ui.entriesDate || todayISO())) + '"></div>' +
       '<div class="field"><label>ملاحظات</label><input id="eNote" placeholder="ملاحظة قصيرة..."></div>';
 
     var actions = '<button class="btn secondary" data-modal="cancel">إلغاء</button>' +
       '<button class="btn" id="saveEntry">حفظ</button>';
 
     openModal(isIncome ? 'تحصيل جديد' : 'مصروف جديد', 'هيظهر لكل الحسابات على النظام', body, function (root) {
+      maskDateInput(root.querySelector('#eDate'));
       root.querySelector('[data-modal="cancel"]').addEventListener('click', closeModal);
       root.querySelector('#saveEntry').addEventListener('click', function () {
         var amount = Number(String(root.querySelector('#eAmount').value).replace(/,/g, ''));
@@ -737,7 +785,7 @@
           label: label,
           method: isIncome ? root.querySelector('#eMethod').value : '',
           patientName: root.querySelector('#ePatient').value.trim(),
-          date: root.querySelector('#eDate').value || todayISO(),
+          date: isoFromDMY(root.querySelector('#eDate').value) || todayISO(),
           time: nowTime(),
           note: root.querySelector('#eNote').value.trim(),
           createdBy: emp.id || '',
